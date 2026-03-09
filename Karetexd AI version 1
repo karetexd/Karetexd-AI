@@ -1,0 +1,204 @@
+import requests
+import urllib3
+import re
+from kivy.app import App
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.textinput import TextInput
+from kivy.uix.button import Button
+from kivy.uix.label import Label
+from kivy.uix.scrollview import ScrollView
+from kivy.core.window import Window
+from kivy.graphics import Color, RoundedRectangle, Line, Rectangle
+from kivy.clock import Clock
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+Window.softinput_mode = 'below_target'
+
+class AestheticBubble(Label):
+    def __init__(self, is_ai=True, **kwargs):
+        super().__init__(**kwargs)
+        self.is_ai = is_ai
+        self.markup = True
+        self.font_size = '16sp'
+        self.padding = [25, 18]
+        self.size_hint = (None, None)
+        self.bind(pos=self.update_canvas, size=self.update_canvas)
+
+    def update_canvas(self, *args):
+        self.canvas.before.clear()
+        with self.canvas.before:
+            if self.is_ai:
+                Color(0, 0.15, 0, 1)
+                rad = [15, 15, 15, 0]
+                self.color = (0.5, 1, 0.5, 1)
+            else:
+                Color(0.12, 0.12, 0.15, 1)
+                rad = [15, 15, 0, 15]
+                self.color = (1, 1, 1, 1)
+            RoundedRectangle(pos=self.pos, size=self.size, radius=rad)
+            Color(0.3, 1, 0.3, 0.2) if self.is_ai else Color(1, 1, 1, 0.05)
+            Line(rounded_rectangle=[self.x, self.y, self.width, self.height, 15], width=1.1)
+
+class MenuButton(Button):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.background_normal = ''
+        self.background_color = (0, 0, 0, 1)
+        self.color = (0.3, 1, 0.3, 1)
+        self.bold = True
+        self.size_hint_y = None
+        self.height = '60dp'
+        self.bind(pos=self.draw_border, size=self.draw_border)
+
+    def draw_border(self, *args):
+        self.canvas.after.clear()
+        with self.canvas.after:
+            Color(0.3, 1, 0.3, 0.4)
+            Line(rounded_rectangle=[self.x, self.y, self.width, self.height, 12], width=1.2)
+
+class KaretexdSearch(BoxLayout):
+    def __init__(self, **kwargs):
+        super().__init__(orientation='horizontal', **kwargs)
+        self.is_menu_open = False
+        self.current_lang = "tr"
+        self.menu_target_width = Window.width * 0.70
+
+        # --- YAN MENU ---
+        self.side_menu = BoxLayout(orientation='vertical', size_hint=(None, 1), width=0)
+        with self.side_menu.canvas.before:
+            Color(0, 0, 0, 1)
+            self.menu_bg = Rectangle(pos=self.side_menu.pos, size=(0, Window.height))
+        
+        self.menu_content = BoxLayout(orientation='vertical', padding=30, spacing=20, opacity=0)
+        self.menu_content.add_widget(Label(text="Karetexd AI", font_size='22sp', bold=True, color=(0.3, 1, 0.3, 1), size_hint_y=None, height=100))
+        
+        self.btn_new = MenuButton(text="Yeni Sohbet")
+        self.btn_new.bind(on_release=self.yeni_arama)
+        self.btn_lang = MenuButton(text="Dil: TR")
+        self.btn_lang.bind(on_release=self.dil_degistir)
+        
+        self.menu_content.add_widget(self.btn_new)
+        self.menu_content.add_widget(self.btn_lang)
+        self.menu_content.add_widget(Label())
+        self.side_menu.add_widget(self.menu_content)
+
+        # --- ANA EKRAN ---
+        self.main_screen = BoxLayout(orientation='vertical', size_hint=(1, 1))
+        with self.main_screen.canvas.before:
+            Color(0, 0, 0, 1)
+            self.main_bg = Rectangle(pos=self.main_screen.pos, size=self.main_screen.size)
+
+        self.top_bar = BoxLayout(size_hint_y=None, height='70dp')
+        self.menu_area = BoxLayout(size_hint_x=None, width='65dp', padding=[5, 5])
+        self.menu_btn = Button(text="=", font_size='38sp', background_color=(0,0,0,0), color=(0.3, 1, 0.3, 1), bold=True)
+        self.menu_btn.bind(on_release=self.toggle_menu)
+        self.menu_area.add_widget(self.menu_btn)
+        
+        self.header = Label(text="KaretexdSözlük AI", font_size='17sp', bold=True, halign='center')
+        self.spacer_right = BoxLayout(size_hint_x=None, width='65dp')
+
+        self.top_bar.add_widget(self.menu_area)
+        self.top_bar.add_widget(self.header)
+        self.top_bar.add_widget(self.spacer_right)
+        self.main_screen.add_widget(self.top_bar)
+
+        self.scroll = ScrollView(do_scroll_x=False)
+        self.chat_layout = BoxLayout(orientation='vertical', size_hint_y=None, spacing=15, padding=[15, 15])
+        self.chat_layout.bind(minimum_height=self.chat_layout.setter('size_hint_y'))
+        self.scroll.add_widget(self.chat_layout)
+        self.main_screen.add_widget(self.scroll)
+
+        self.input_area = BoxLayout(size_hint_y=None, height='85dp', padding=[12, 10], spacing=10)
+        with self.input_area.canvas.before:
+            Color(0.06, 0.06, 0.06, 1)
+            self.in_bg = RoundedRectangle(pos=self.input_area.pos, size=self.input_area.size, radius=[20, 20, 0, 0])
+        
+        self.user_input = TextInput(hint_text="Sorgula...", multiline=False, background_normal='', background_color=(0.09, 0.09, 0.09, 1), foreground_color=(1, 1, 1, 1), padding=[15, 15], font_size='16sp')
+        self.send_btn = Button(text="GO", size_hint_x=None, width='75dp', background_normal='', background_color=(0.1, 0.4, 0.1, 1), bold=True)
+        self.send_btn.bind(on_release=self.mesaj_gonder)
+        
+        self.input_area.add_widget(self.user_input)
+        self.input_area.add_widget(self.send_btn)
+        self.main_screen.add_widget(self.input_area)
+
+        self.add_widget(self.side_menu)
+        self.add_widget(self.main_screen)
+        self.bind(size=self.update_graphics)
+
+    def update_graphics(self, *args):
+        self.menu_bg.size = (self.side_menu.width, Window.height)
+        self.menu_bg.pos = self.side_menu.pos
+        self.main_bg.size = self.main_screen.size
+        self.main_bg.pos = self.main_screen.pos
+        self.in_bg.size = self.input_area.size
+        self.in_bg.pos = self.input_area.pos
+
+    def toggle_menu(self, *args):
+        target_w = self.menu_target_width if not self.is_menu_open else 0
+        self.is_menu_open = not self.is_menu_open
+        def anim_tick(dt):
+            current_w = self.side_menu.width
+            step = (target_w - current_w) * 0.22
+            if abs(step) < 1:
+                self.side_menu.width = target_w
+                self.menu_content.opacity = 1 if self.is_menu_open else 0
+                return False
+            self.side_menu.width += step
+            self.update_graphics()
+        Clock.schedule_interval(anim_tick, 1/60)
+
+    def dil_degistir(self, *args):
+        if self.current_lang == "tr":
+            self.current_lang = "en"; self.header.text = "KaretexdSearch AI"
+            self.btn_lang.text = "Language: EN"; self.btn_new.text = "New Chat"; self.user_input.hint_text = "Search..."
+        else:
+            self.current_lang = "tr"; self.header.text = "KaretexdSözlük AI"
+            self.btn_lang.text = "Dil: TR"; self.btn_new.text = "Yeni Sohbet"; self.user_input.hint_text = "Sorgula..."
+        self.toggle_menu()
+
+    def yeni_arama(self, *args):
+        self.chat_layout.clear_widgets(); self.toggle_menu()
+
+    def mesaj_ekle(self, metin, kim):
+        bubble = AestheticBubble(is_ai=(kim == "AI"), text=metin)
+        bubble.text_size = (self.main_screen.width * 0.75, None)
+        bubble.texture_update()
+        bubble.size = (bubble.texture_size[0] + 45, bubble.texture_size[1] + 32)
+        row = BoxLayout(size_hint_y=None, height=bubble.height)
+        if kim == "AI": row.add_widget(bubble); row.add_widget(Label(size_hint_x=1))
+        else: row.add_widget(Label(size_hint_x=1)); row.add_widget(bubble)
+        self.chat_layout.add_widget(row)
+        Clock.schedule_once(lambda dt: setattr(self.scroll, 'scroll_y', 0), 0.1)
+
+    def mesaj_gonder(self, *args):
+        txt = self.user_input.text.strip()
+        if not txt: return
+        self.mesaj_ekle(txt, "User"); self.user_input.text = ""
+        Clock.schedule_once(lambda dt: self.ai_engine(txt), 0.1)
+
+    def ai_engine(self, soru):
+        # Özel Komut Kontrolü
+        if soru.lower().replace(" ", "") == "karetexdai":
+            ans = "Kullanışlı Türk yapımı bağımsız Wikipedia destekli bilgi alma yapay zekanız"
+            self.mesaj_ekle(ans, "AI")
+            return
+
+        headers = {'User-Agent': 'Mozilla/5.0'}
+        try:
+            clean = re.sub(r'(nedir|kimdir|neden|what|who|\?)', '', soru.lower()).strip()
+            wiki_url = f"https://{self.current_lang}.wikipedia.org/api/rest_v1/page/summary/{clean.replace(' ', '_')}"
+            res = requests.get(wiki_url, timeout=8, verify=False, headers=headers).json()
+            ans = res.get("extract")
+            if not ans:
+                ddg_url = f"https://api.duckduckgo.com/?q={clean}&format=json&no_html=1"
+                ddg_res = requests.get(ddg_url, timeout=8, verify=False, headers=headers).json()
+                ans = ddg_res.get("AbstractText") or ("Bilgi bulunamadı." if self.current_lang == "tr" else "No information found.")
+        except:
+            ans = "Bağlantı sorunu."
+        self.mesaj_ekle(ans, "AI")
+
+class KaretexdSearchApp(App):
+    def build(self): return KaretexdSearch()
+
+if __name__ == "__main__":
+    KaretexdSearchApp().run()
